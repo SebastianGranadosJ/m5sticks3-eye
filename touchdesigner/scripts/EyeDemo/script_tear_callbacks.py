@@ -2,8 +2,11 @@
 Eye demo - tear of blood.
 
 Every KEY1 click (input 0: btn/a/click, a counter that goes up by one per
-click) starts a new tear. This script runs a small simulation of the drop
-and the shader draws it (uTear / uTearSeed on glsl_eye):
+click) starts a new tear. Up to MAX_TEARS run at once, so tears pile up
+instead of replacing each other: a new one follows close to the path of the
+one before it and runs more easily over its wet trail. This script runs a
+small simulation of each drop and the shader draws them (uTear0..3 and
+uTearSeeds on glsl_eye):
 
 1. Pooling: blood gathers along the lower lid and a bead swells on it.
 2. Running: the bead breaks off and runs down the skin. Its weight pulls it
@@ -13,8 +16,9 @@ and the shader draws it (uTear / uTearSeed on glsl_eye):
    a moment, until it runs off the bottom of the image.
 3. Drying: the trail darkens, loses its shine and fades away.
 
-Output channels (all in screen units: 1 = the image height):
-  age    seconds since the click, -1 when no tear is running
+Output channels, one set per slot i = 0..MAX_TEARS-1 (age0, head0, ...;
+all in screen units: 1 = the image height):
+  age    seconds since the click, -1 when the slot is free
   head   how far the drop has run below the lid
   radius the drop's radius right now
   speed  how fast it is running (stretches the drop)
@@ -41,11 +45,14 @@ SAG = 0.45          # stretch of the bead hanging on the lid, just before it bre
 STRETCH = 4.0       # stretch per unit of speed
 SPRING = 150.0      # stiffness of the drop's shape (how fast it wobbles)
 DAMP = 6.0          # how fast the wobble dies out
+MAX_TEARS = 4       # tears running at once; a click beyond that replaces the oldest
+WET_GRIP = 0.65     # grip over another tear's wet trail, vs dry skin
+FOLLOW = 0.37       # how far a new tear's path is from the one before (0 = same path)
 
 # Simulation state. Kept in the module, not in the operator's storage:
 # storing a changing dict on the operator itself every cook makes it depend on
 # itself (a cook dependency loop) and stalls it.
-_state = {'last': None, 'count': None, 'tear': None}
+_state = {'last': None, 'count': None, 'tears': []}
 
 
 def _grip(s, seed):
@@ -55,6 +62,47 @@ def _grip(s, seed):
 	for k, (f, a) in enumerate(((23.0, 0.55), (51.0, 0.30), (97.0, 0.15))):
 		g += a * math.sin(s * f + seed * (k + 1) * 2.399)
 	return 0.019 + 0.008 * g            # 0.011 .. 0.027
+
+
+def _new_tear(tears):
+	"""A new tear. If another one is running, follow close to its path."""
+	seed = random.uniform(0.0, 100.0)
+	if tears:
+		seed = tears[-1]['seed'] + random.choice((-1.0, 1.0)) * FOLLOW
+	return {'age': 0.0, 'head': 0.0, 'r': 0.0, 'v': 0.0, 'seed': seed, 'sq': 0.0, 'sqv': 0.0}
+
+
+def _step(st, tears, dt):
+	"""Advance one tear by dt. Returns False once it is gone."""
+	st['age'] += dt
+	age = st['age']
+	if age >= TEAR_LIFE:
+		return False
+	if age < POOL_TIME:
+		x = age / POOL_TIME
+		st['r'] = BEAD_R * x * x * (3 - 2 * x)          # the bead swells
+		shape = SAG * x * x                              # and sags under its weight
+	else:
+		run = age - POOL_TIME
+		st['r'] += FEED * math.exp(-run / FEED_DECAY) * dt
+		grip = _grip(st['head'], st['seed'])
+		# an older tear's trail is still wet ahead: it holds the drop less
+		if any(o is not st and o['age'] > st['age'] and o['head'] > st['head'] for o in tears):
+			grip *= WET_GRIP
+		target = PULL * max(0.0, st['r'] - grip)
+		st['v'] += (target - st['v']) * min(1.0, dt * INERTIA)
+		step = st['v'] * dt
+		st['head'] += step
+		st['r'] = max(0.0, st['r'] - LOSS * step)       # blood left in the trail
+		shape = min(st['v'] * STRETCH, 0.9)
+	# the shape follows through a spring: it overshoots and wobbles
+	# (small sub-steps keep the spring stable with uneven frame times)
+	n = max(1, int(math.ceil(dt / 0.005)))
+	h = dt / n
+	for _ in range(n):
+		st['sqv'] += (SPRING * (shape - st['sq']) - DAMP * st['sqv']) * h
+		st['sq'] += st['sqv'] * h
+	return True
 
 
 def onCook(scriptOp):
@@ -72,46 +120,23 @@ def onCook(scriptOp):
 	dt = min(max(dt, 0.0), 0.1)   # a long gap (nothing drew it) counts as one short step
 	_state['last'] = now
 
-	st = _state['tear']
+	tears = _state['tears']          # oldest first
 	if count is not None and _state['count'] is not None and count != _state['count']:
-		st = {'age': 0.0, 'head': 0.0, 'r': 0.0, 'v': 0.0, 'seed': random.uniform(0.0, 100.0),
-			  'sq': 0.0, 'sqv': 0.0}
+		if len(tears) >= MAX_TEARS:
+			tears.pop(0)
+		tears.append(_new_tear(tears))
 	if count is not None:
 		_state['count'] = count
 
-	if st is not None:
-		st['age'] += dt
-		age = st['age']
-		if age >= TEAR_LIFE:
-			st = None
-		elif age < POOL_TIME:
-			x = age / POOL_TIME
-			st['r'] = BEAD_R * x * x * (3 - 2 * x)          # the bead swells
-			shape = SAG * x * x                              # and sags under its weight
-		else:
-			run = age - POOL_TIME
-			st['r'] += FEED * math.exp(-run / FEED_DECAY) * dt
-			target = PULL * max(0.0, st['r'] - _grip(st['head'], st['seed']))
-			st['v'] += (target - st['v']) * min(1.0, dt * INERTIA)
-			step = st['v'] * dt
-			st['head'] += step
-			st['r'] = max(0.0, st['r'] - LOSS * step)       # blood left in the trail
-			shape = min(st['v'] * STRETCH, 0.9)
-		if st is not None:
-			# the shape follows through a spring: it overshoots and wobbles
-			# (small sub-steps keep the spring stable with uneven frame times)
-			n = max(1, int(math.ceil(dt / 0.005)))
-			h = dt / n
-			for _ in range(n):
-				st['sqv'] += (SPRING * (shape - st['sq']) - DAMP * st['sqv']) * h
-				st['sq'] += st['sqv'] * h
-	_state['tear'] = st
+	tears[:] = [st for st in tears if _step(st, tears, dt)]
 
 	scriptOp.numSamples = 1
-	vals = {'age': -1.0, 'head': 0.0, 'radius': 0.0, 'speed': 0.0, 'seed': 0.0, 'stretch': 0.0}
-	if st is not None:
-		vals = {'age': st['age'], 'head': st['head'], 'radius': st['r'],
-				'speed': st['v'], 'seed': st['seed'], 'stretch': st['sq']}
-	for name, value in vals.items():
-		scriptOp.appendChan(name)[0] = value
+	for i in range(MAX_TEARS):
+		st = tears[i] if i < len(tears) else None
+		vals = {'age': -1.0, 'head': 0.0, 'radius': 0.0, 'speed': 0.0, 'seed': 0.0, 'stretch': 0.0}
+		if st is not None:
+			vals = {'age': st['age'], 'head': st['head'], 'radius': st['r'],
+					'speed': st['v'], 'seed': st['seed'], 'stretch': st['sq']}
+		for name, value in vals.items():
+			scriptOp.appendChan(name + str(i))[0] = value
 	return

@@ -12,20 +12,22 @@
 //   uRoll   "possessed" roll, in turns (0..1): the eyeball turns upward around
 //           its horizontal axis, so the pupil goes over the top, round the
 //           back and comes back from the bottom (script_roll, KEY1 held)
-//   uTear   tear of blood (script_tear, KEY1 click): x = seconds since it
-//           started (-1 = none), y = how far the drop has run below the lid,
-//           z = drop radius, w = drop speed (screen units)
-//   uTearSeed  random per tear, so each one takes its own path
-//   uTearStretch  the drop's shape: 0 round, > 0 long and thin, < 0 squashed
+//   uTear0..uTear3  tears of blood (script_tear, KEY1 click), up to 4 at once
+//           so they pile up: x = seconds since it started (-1 = none), y = how
+//           far the drop has run below the lid, z = drop radius, w = the
+//           drop's shape (0 round, > 0 long and thin, < 0 squashed); screen units
+//   uTearSeeds  random per tear (one per component): each one's path
 
 uniform vec2 uLook;
 uniform float uBlink;
 uniform float uPupil;
 uniform float uTime;
 uniform float uRoll;
-uniform vec4 uTear;
-uniform float uTearSeed;
-uniform float uTearStretch;
+uniform vec4 uTear0;
+uniform vec4 uTear1;
+uniform vec4 uTear2;
+uniform vec4 uTear3;
+uniform vec4 uTearSeeds;
 
 out vec4 fragColor;
 
@@ -228,23 +230,37 @@ float sdRoundCone(vec3 p, vec3 a, vec3 b, float r1, float r2)
 
 // Tear state for this frame, shared by every SDF evaluation.
 struct Tear { float age, head, r, sq, seed, lidY, fade, poolR, spread; vec2 lid; vec3 c; float slope; };
-Tear gT;
+const int MAX_TEARS = 4;
+Tear gTs[MAX_TEARS];   // every running tear
+Tear gT;               // the one being evaluated
+int gCount;            // how many are running
 
-void setupTear(vec2 lid)
+void fillTear(inout Tear T, vec4 u, float seed, vec2 lid)
 {
-	gT.age = uTear.x; gT.head = uTear.y; gT.r = max(uTear.z * DROP_SIZE, 1e-4); gT.seed = uTearSeed;
-	gT.sq = clamp(uTearStretch, -0.35, 1.0);
-	gT.lid = lid;
-	gT.lidY = lowerLidY(TEAR_X, lid.x, lid.y);
-	gT.fade = 1.0 - smoothstep(5.5, 9.0, gT.age);
-	gT.poolR = 0.0055 * smoothstep(0.0, 0.5, gT.age);
-	gT.spread = 0.035 + 0.06 * smoothstep(0.0, 2.0, gT.age);
-	float st = 1.0 + gT.sq;
-	float h = gT.head;
-	gT.slope = (tearPathX(h + 0.01, gT.seed) - tearPathX(max(h - 0.01, 0.0), gT.seed))
-			 / (h + 0.01 - max(h - 0.01, 0.0));
+	T.age = u.x; T.head = u.y; T.r = max(u.z * DROP_SIZE, 1e-4); T.seed = seed;
+	T.sq = clamp(u.w, -0.35, 1.0);
+	T.lid = lid;
+	T.lidY = lowerLidY(TEAR_X, lid.x, lid.y);
+	T.fade = 1.0 - smoothstep(5.5, 9.0, T.age);
+	T.poolR = 0.0055 * smoothstep(0.0, 0.5, T.age);
+	T.spread = 0.035 + 0.06 * smoothstep(0.0, 2.0, T.age);
+	float st = 1.0 + T.sq;
+	float h = T.head;
+	T.slope = (tearPathX(h + 0.01, T.seed) - tearPathX(max(h - 0.01, 0.0), T.seed))
+			/ (h + 0.01 - max(h - 0.01, 0.0));
 	// the dome's center sits a little under the skin, so it shows as a cap
-	gT.c = vec3(tearPathX(h, gT.seed), gT.lidY - h - gT.r * (0.45 + 0.3 * st), -gT.r * 0.25);
+	T.c = vec3(tearPathX(h, T.seed), T.lidY - h - T.r * (0.45 + 0.3 * st), -T.r * 0.25);
+}
+
+// Collects the running tears. Returns false if there are none.
+bool setupTears(vec2 lid)
+{
+	vec4 u[MAX_TEARS] = vec4[](uTear0, uTear1, uTear2, uTear3);
+	gCount = 0;
+	for (int i = 0; i < MAX_TEARS; i++)
+		if (u[i].x >= 0.0) { fillTear(gTs[gCount], u[i], uTearSeeds[i], lid); gCount++; }
+	if (gCount > 0) gT = gTs[0];
+	return gCount > 0;
 }
 
 // Trail width at distance s below the lid: wider near the source, ragged.
@@ -255,8 +271,8 @@ float trailW(float s)
 		 * (0.9 + 0.2 * noise(vec2(s * 60.0, gT.seed + 3.0)));
 }
 
-// Distance from p to the blood surface (screen units).
-float tearSDF(vec3 p)
+// Distance from p to the blood of the tear in gT (screen units).
+float tearOne(vec3 p)
 {
 	float r = gT.r, st = 1.0 + gT.sq;
 
@@ -293,6 +309,27 @@ float tearSDF(vec3 p)
 	return d + (1.0 - gT.fade) * 0.004;   // dries thinner as it fades
 }
 
+// Distance to all the blood: every running tear, flowing into each other.
+float tearSDF(vec3 p)
+{
+	float d = 1e3;
+	for (int i = 0; i < gCount; i++) { gT = gTs[i]; d = smin(d, tearOne(p), 0.004); }
+	return d;
+}
+
+// Age of the tear whose blood is at p (for how dry it looks there).
+float tearAgeAt(vec3 p)
+{
+	float best = 1e3, age = 0.0;
+	for (int i = 0; i < gCount; i++)
+	{
+		gT = gTs[i];
+		float d = tearOne(p);
+		if (d < best) { best = d; age = gTs[i].age; }
+	}
+	return age;
+}
+
 vec3 tearNormal(vec3 p)
 {
 	const vec2 k = vec2(1.0, -1.0) * 0.0005;
@@ -317,8 +354,7 @@ float tearShadow(vec3 p)
 
 vec3 bloodTear(vec3 col, vec2 uv, vec2 lid, float px)
 {
-	if (uTear.x < 0.0) return col;
-	setupTear(lid);
+	if (!setupTears(lid)) return col;
 	// only work near the tear
 	if (abs(uv.x - TEAR_X) > 0.12 || uv.y > gT.lidY + 0.03) return col;
 
@@ -348,7 +384,7 @@ vec3 bloodTear(vec3 col, vec2 uv, vec2 lid, float px)
 
 	vec3 p = ro + rd * t;
 	vec3 n = tearNormal(p);
-	float dry = smoothstep(1.5, 6.0, uTear.x);
+	float dry = smoothstep(1.5, 6.0, tearAgeAt(p));
 
 	// the light goes in (bending) and travels through the blood to the skin
 	vec3 rr = refract(rd, n, 1.0 / 1.36);
