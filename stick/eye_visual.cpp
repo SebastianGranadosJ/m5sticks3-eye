@@ -20,12 +20,6 @@ static constexpr float ROLL_SPEED = 0.8f;   // turns per second
 static constexpr float ROLL_SPIN_UP = 5.0f; // how fast it reaches full speed (1/s)
 static constexpr float BALL_R = 62;         // eyeball radius: the iris hides behind the lids past ~45°
 
-// ---- Blood tear (KEY1 click) ----
-static constexpr float TEAR_DX = -30;        // where it wells up, from the center (pixels)
-static constexpr float TEAR_R = 4.5f;        // drop radius
-static constexpr float TEAR_SWELL_S = 0.55f; // seconds it grows on the lid before it runs
-static constexpr float TEAR_LIFE_S = 8.5f;   // the trail fades out by then
-
 // ---- Blink (ms) ----
 static constexpr uint32_t BLINK_CLOSE_MS = 70, BLINK_HOLD_MS = 30, BLINK_OPEN_MS = 110;
 
@@ -52,59 +46,10 @@ void EyeVisual::updateRoll(bool held, float dt) {
   }
 }
 
-static float smooth01(float e0, float e1, float x) {
-  float t = clampf((x - e0) / (e1 - e0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-// a + (b - a) * t for RGB565 colors given as 8-bit components
-static uint16_t mixRgb(uint8_t r0, uint8_t g0, uint8_t b0, uint8_t r1, uint8_t g1, uint8_t b1, float t) {
-  return rgb(uint8_t(lerpf(r0, r1, t)), uint8_t(lerpf(g0, g1, t)), uint8_t(lerpf(b0, b1, t)));
-}
-
-// A drop swells on the lower lid, then runs down the skin (speeding up) and
-// leaves a trail that slowly fades into the skin.
-void EyeVisual::drawTear(M5Canvas& c, float cx, float cy, float down, uint32_t now) {
-  if (!tearStartMs_) return;
-  const float age = (now - tearStartMs_) / 1000.0f;
-  if (age > TEAR_LIFE_S) {
-    tearStartMs_ = 0;
-    return;
-  }
-  const float dx = TEAR_DX / EYE_HALF_W;
-  const float lidY = cy + down * powf(1.0f - dx * dx, 0.72f) + 1;
-  const float r = TEAR_R * smooth01(0, TEAR_SWELL_S, age);
-  const float run = age > TEAR_SWELL_S ? age - TEAR_SWELL_S : 0;
-  const float dropY = lidY + r * 1.1f + 9.0f * powf(run, 1.5f);
-  const float fade = 1.0f - smooth01(4.0f, TEAR_LIFE_S, age);   // 1 = fresh .. 0 = gone
-  auto pathX = [&](float y) {                                    // wanders a little as it runs
-    float below = y - lidY;
-    return cx + TEAR_DX + 1.5f * sinf(below * 0.18f) * clampf(below / 8.0f, 0, 1);
-  };
-
-  // skin (38, 13, 17) -> blood, by how fresh it is
-  const uint16_t trail = mixRgb(38, 13, 17, 150, 4, 12, fade);
-  const uint16_t trailLit = mixRgb(38, 13, 17, 200, 14, 20, fade);
-  const int yEnd = int(dropY < c.height() ? dropY : c.height());
-  for (int y = int(lidY); y < yEnd; y++) {
-    int x = int(pathX(y));
-    c.fillRect(x - 1, y, 3, 1, trail);
-    c.drawPixel(x, y, trailLit);
-  }
-  if (r < 0.5f || dropY - r > c.height()) return;
-  const int dx0 = int(pathX(dropY)), dy0 = int(dropY);
-  c.fillTriangle(dx0, dy0 - int(r * 2.2f), dx0 - int(r * 0.85f), dy0, dx0 + int(r * 0.85f), dy0,
-                 mixRgb(38, 13, 17, 120, 0, 10, fade));
-  c.fillCircle(dx0, dy0, int(r + 0.5f), mixRgb(38, 13, 17, 120, 0, 10, fade));
-  c.fillCircle(dx0, dy0, int(r * 0.65f + 0.5f), mixRgb(38, 13, 17, 215, 22, 28, fade));
-  c.drawPixel(dx0 - int(r * 0.4f), dy0 - int(r * 0.35f), mixRgb(38, 13, 17, 255, 210, 210, fade));
-}
-
 void EyeVisual::begin(const VisualContext& ctx) {
   lookX_ = lookY_ = saccX_ = saccY_ = 0;
   beatKick_ = surprise_ = 0;
   roll_ = rollSpeed_ = 0;
-  tearStartMs_ = 0;
   pupil_ = 0.36f;
   nextSaccMs_ = ctx.nowMs + 1000;
   blinking_ = true;                 // open with a blink, like waking up
@@ -180,11 +125,6 @@ void EyeVisual::draw(M5Canvas& c, const VisualContext& ctx) {
     scheduleBlink(now);
   }
   float blink = blinkAmount(now);
-
-  if (ctx.clickA) tearStartMs_ = now | 1;       // KEY1 click: a tear of blood
-#ifdef EYE_TEAR_TEST
-  if (!tearStartMs_) tearStartMs_ = now | 1;    // test build: tear after tear
-#endif
 
   if (ctx.shake) surprise_ = 1;
   surprise_ = clampf(surprise_ - dt / 1.2f, 0, 1);
@@ -306,9 +246,6 @@ void EyeVisual::draw(M5Canvas& c, const VisualContext& ctx) {
     int creaseY = yu - 7 - int(8 * f);
     if (creaseY > 0) c.drawPixel(x, creaseY, CREASE);
   }
-
-  // ---------------- blood tear (on the skin, over the lower lid) ----------------
-  drawTear(c, cx, cy, down, now);
 }
 
 // Make this the lock visual (see bridge/firmware/src/visuals/README.md).
