@@ -7,6 +7,7 @@
 //  - Possessed: while KEY1 is held, the whole eyeball rolls upward, turn after
 //    turn (the pupil goes over the top and comes back from the bottom). On
 //    release it finishes the turn and looks ahead again.
+//  - A KEY1 click makes a tear of blood well up on the lower lid and run down.
 #pragma once
 #include "visuals/visual.h"
 
@@ -34,6 +35,7 @@ class EyeVisual : public LockVisual {
   float surprise_ = 0;
   float roll_ = 0;                    // possessed roll, in turns (0..1)
   float rollSpeed_ = 0;               // turns per second right now
+  uint32_t tearStartMs_ = 0;          // when the blood tear started (0 = none)
 
   // Fixed per-start randomness, so the iris does not flicker
   float fiberAng_[FIBERS];
@@ -46,4 +48,5 @@ class EyeVisual : public LockVisual {
   float blinkAmount(uint32_t now);
   void scheduleBlink(uint32_t now);
   void updateRoll(bool held, float dt);
+  void drawTear(M5Canvas& c, float cx, float cy, float down, uint32_t now);
 };
