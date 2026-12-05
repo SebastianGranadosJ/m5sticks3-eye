@@ -5,7 +5,6 @@ An eye that follows an **M5Stack StickS3**, built on [m5sticks3-touchdesigner-br
 - **In TouchDesigner:** a ray-traced 3D eye whose gaze follows where you point the stick. It blinks on a tap, a KEY2 click or by itself, and its pupil dilates with the sound.
 - **On the stick:** while recalibration is locked (hold KEY1 + KEY2 for 1 s), the stick's own screen shows a matching eye. It looks where you tilt the stick, glances when you turn it, blinks on taps and pulses its pupil with the music.
 - **Possessed (both eyes):** hold **KEY1** and the whole eyeball rolls upward, turn after turn: the pupil goes over the top, the veiny back of the eye shows, and the pupil comes back from the bottom. Release it and the eye finishes the turn and looks ahead again.
-- **Tear of blood (TouchDesigner only):** click **KEY1** and blood pools along the lower lid, a drop swells and breaks off, then runs down the skin in fits and starts, shrinking as it leaves a trail, and runs off the bottom of the image. The trail darkens as it dries and fades away within a few seconds.
 
 It is also a template: a project that uses the bridge without changing it.
 
@@ -59,7 +58,6 @@ Open `touchdesigner/eye.toe`. It loads `S3Bridge` straight from `bridge/touchdes
 - **TouchDesigner:** yaw = left/right, pitch = up/down, relative to where the stick pointed when yaw was last zeroed.
 - **Stick:** the stick is held upright, tip up. Pointing the tip down makes the eye look down; tilting the stick to its sides makes it look sideways. The neutral pose is the one the stick has 2 s after locking. To change the mapping, edit the `tx`/`ty` lines in `stick/eye_visual.cpp`.
 - **Possessed roll:** KEY1 held (the bridge's `btn/a/hold`). In TouchDesigner, `script_roll` (code in `touchdesigner/scripts/EyeDemo/script_roll_callbacks.py`) turns it into a roll that the shader applies to the whole eyeball. KEY1 hold also re-centers the yaw while the stick is unlocked, so lock it for shows.
-- **Tear of blood:** KEY1 click (the bridge's `btn/a/click` counter). In TouchDesigner, `script_tear` (`touchdesigner/scripts/EyeDemo/script_tear_callbacks.py`) runs a small simulation of the drop (its weight against the skin's uneven grip, the blood it leaves behind) and the shader draws the blood as a lit height field: dense and dark, deep red at its thin edges, with only a faint red glint from the eye's key light, shading for its volume and a soft shadow. The drop's shape follows its speed through a spring, so it sags, stretches and wobbles.
 
 ## Update the bridge
 
@@ -86,7 +84,6 @@ Un ojo que sigue a un **M5Stack StickS3**, hecho sobre [m5sticks3-touchdesigner-
 - **En TouchDesigner:** un ojo 3D que mira hacia donde apuntas el stick. Parpadea con un tap, con un clic de KEY2 o solo, y la pupila se dilata con el sonido.
 - **En el stick:** mientras la recalibración está bloqueada (KEY1 + KEY2 durante 1 s), la pantalla del stick muestra un ojo parecido. Mira hacia donde inclinas el stick, mira de reojo cuando lo giras, parpadea con los taps y la pupila late con la música.
 - **Poseído (en los dos ojos):** al mantener **KEY1** el globo ocular gira hacia arriba sin parar: la pupila se va por arriba, se ve la parte de atrás del ojo llena de venas y la pupila vuelve a aparecer por abajo. Al soltar termina la vuelta y vuelve a mirar al frente.
-- **Lágrima de sangre (solo en TouchDesigner):** con un click en **KEY1** la sangre se acumula en el párpado inferior, se forma una gota que se suelta y baja por la piel a tirones, achicándose porque deja un rastro, y se sale por la parte de abajo de la imagen. El rastro se oscurece al secarse y se desvanece en unos segundos.
 
 También sirve de plantilla: un proyecto que usa el bridge sin modificarlo.
 

@@ -12,20 +12,12 @@
 //   uRoll   "possessed" roll, in turns (0..1): the eyeball turns upward around
 //           its horizontal axis, so the pupil goes over the top, round the
 //           back and comes back from the bottom (script_roll, KEY1 held)
-//   uTear   tear of blood (script_tear, KEY1 click): x = seconds since it
-//           started (-1 = none), y = how far the drop has run below the lid,
-//           z = drop radius, w = drop speed (screen units)
-//   uTearSeed  random per tear, so each one takes its own path
-//   uTearStretch  the drop's shape: 0 round, > 0 long and thin, < 0 squashed
 
 uniform vec2 uLook;
 uniform float uBlink;
 uniform float uPupil;
 uniform float uTime;
 uniform float uRoll;
-uniform vec4 uTear;
-uniform float uTearSeed;
-uniform float uTearStretch;
 
 out vec4 fragColor;
 
@@ -155,140 +147,6 @@ vec3 skin(vec2 uv)
 	return base;
 }
 
-// ---------------------------------------------------------------- blood tear
-// The drop itself is simulated in script_tear; this draws it. The blood is a
-// height field (how thick it is at each point) lit like the eye. Blood is
-// dense and dark: even a thin film hides the skin, thin edges glow deep red
-// where light gets in, and the surface is matte: it only catches a faint
-// red glint from the same key light. It turns brown-black as it dries.
-const float TEAR_X = -0.17;   // where the tear wells up on the lower lid
-
-// Lower lid height at x: same shape as the eye opening in main().
-float lowerLidY(float x, float lookUp, float blink)
-{
-	const float W = 0.60;
-	float f = pow(max(1.0 - (x / W) * (x / W), 0.0), 0.72);
-	return mix(-(0.21 - 0.02 * lookUp) * f, -0.06 * f, blink * 0.25);
-}
-
-// Where the running drop is at distance s below the lid: it wanders sideways.
-float tearPathX(float s, float seed)
-{
-	return TEAR_X + 0.011 * (noise(vec2(s * 7.0, seed)) * 2.0 - 1.0)
-				  + 0.004 * sin(s * 23.0 + seed);
-}
-
-// Blood thickness at uv (screen units). lid = (lookUp, blink).
-float tearHeight(vec2 uv, vec2 lid)
-{
-	float age = uTear.x;
-	if (age < 0.0) return 0.0;
-	float head = uTear.y, r = uTear.z, speed = uTear.w, seed = uTearSeed;
-	float fade = 1.0 - smoothstep(5.5, 9.0, age);   // gone by TEAR_LIFE in script_tear
-	float lidY = lowerLidY(TEAR_X, lid.x, lid.y);
-	float lowerHere = lowerLidY(uv.x, lid.x, lid.y);
-	float onSkin = smoothstep(-0.002, 0.003, lowerHere - uv.y);   // below the lower lid
-
-	// pool along the lid margin, spreading from where the tear wells up
-	float spread = 0.04 + 0.07 * smoothstep(0.0, 2.0, age);
-	// (squares written out: pow() of a negative number is undefined in GLSL)
-	float py = (uv.y - lowerHere + 0.001) / 0.0042, pxx = (uv.x - TEAR_X) / spread;
-	float pool = exp(-py * py) * exp(-pxx * pxx)
-			   * 0.006 * smoothstep(0.0, 0.5, age);
-
-	// trail: a thin film from the lid down to the drop, wider near the source
-	float s = lidY - uv.y;
-	float trail = 0.0;
-	if (s > 0.0 && s < head)
-	{
-		float w = 0.42 * mix(0.030, max(r, 0.008), s / max(head, 1e-3))
-				* (0.75 + 0.5 * noise(vec2(s * 35.0, seed + 7.0)))
-				* (0.9 + 0.2 * noise(vec2(s * 60.0, seed + 3.0)));     // ragged edges
-		float dx = abs(uv.x - tearPathX(s, seed)) / w;
-		// a flat film, a little thicker at its edges (where blood collects as it
-		// dries), not a rounded tube
-		float film = pow(max(1.0 - dx * dx, 0.0), 0.35);
-		float rim = smoothstep(0.55, 0.9, dx) * (1.0 - smoothstep(0.9, 1.0, dx));
-		trail = (0.7 * film + 0.35 * rim) * w * 0.3;
-	}
-	trail *= onSkin;
-
-	// the drop: a dome whose shape keeps changing as it runs. uTearStretch (a
-	// spring in script_tear) makes it long and thin when it lurches, round or
-	// squashed and wide when it sticks, and it wobbles in between. It leans
-	// along its path and its outline shifts as it catches on the skin.
-	float sq = clamp(uTearStretch, -0.35, 1.0);
-	float st = 1.0 + sq;
-	float slope = (tearPathX(head + 0.01, seed) - tearPathX(max(head - 0.01, 0.0), seed))
-				/ (head + 0.01 - max(head - 0.01, 0.0));
-	vec2 c = vec2(tearPathX(head, seed), lidY - head - r * (0.55 + 0.35 * st));
-	vec2 q = (uv - c) / max(r, 1e-4);
-	q.x += slope * q.y;                                       // lean along the path
-	vec2 dir = normalize(q + 1e-5);
-	float edge = 1.0 + (0.05 + 0.08 * min(abs(sq), 1.0))
-					 * (noise(dir * 1.7 + vec2(seed, head * 45.0)) * 2.0 - 1.0);
-	q.x *= sqrt(st);                                          // thinner as it stretches
-	q.y /= st * (q.y > 0.0 ? 1.35 + 1.4 * max(sq, 0.0) : 0.85);   // tail grows on top
-	float d2 = dot(q, q) / (edge * edge);
-	float drop = sqrt(max(1.0 - d2, 0.0)) * r * 0.85 * (1.0 - 0.2 * sq);
-	drop *= smoothstep(-0.004, 0.002, lowerHere - uv.y);
-
-	// smooth union of drop and trail, only where both are there (without that
-	// check two zeros also "blend" and a film of blood covers the whole image)
-	float k = 0.002;
-	float hmax = max(drop, trail);
-	float blend = max(k - abs(drop - trail), 0.0) / k;
-	blend *= smoothstep(0.0, 0.0004, min(drop, trail));
-	return (max(hmax + blend * blend * k * 0.25, pool)) * fade;
-}
-
-vec3 bloodTear(vec3 col, vec2 uv, vec2 lid, float px)
-{
-	if (uTear.x < 0.0) return col;
-	float h0 = tearHeight(uv, lid);
-	float hx = tearHeight(uv + vec2(px, 0.0), lid);
-	float hy = tearHeight(uv + vec2(0.0, px), lid);
-	// soft shadow on the skin, down and right of the blood (the key light is up left)
-	float hs = tearHeight(uv + vec2(-0.004, 0.004), lid);
-	col *= 1.0 - 0.35 * smoothstep(0.0, 0.004, hs) * (1.0 - smoothstep(0.0, 0.0006, h0));
-	if (max(h0, max(hx, hy)) <= 0.0) return col;
-
-	// blood is thick and dark: a thin film already hides the skin, and its
-	// surface is not perfectly smooth, so the highlight is small and broken up
-	// (a smooth, bright, glowing surface is what made it look like plastic)
-	float thick = h0 / 0.008;
-	float dry = smoothstep(1.5, 6.0, uTear.x);
-	float gloss = 1.0 - 0.8 * dry;
-	vec2 micro = vec2(noise(uv * 90.0 + uTearSeed), noise(uv * 90.0 + uTearSeed + 17.0)) - 0.5;
-	vec3 n = normalize(vec3(-(hx - h0) / px + micro.x * 0.2, -(hy - h0) / px + micro.y * 0.2, 1.0));
-
-	// the skin seen through the blood: only a little deep red passes
-	vec3 blood = vec3(0.13, 0.004, 0.006);
-	vec3 c = col * exp(-thick * vec3(3.0, 30.0, 26.0)) * 0.6
-		   + blood * (1.0 - exp(-thick * 5.0));
-	// where it is thin, light gets in and comes back out deep red
-	c += vec3(0.20, 0.008, 0.01) * thick * exp(-thick * 1.3) * 0.7;
-	c = mix(c, c * vec3(0.5, 0.35, 0.3) + vec3(0.012, 0.004, 0.002), dry);   // drying: brown-black
-
-	// same key light as the eyeball, soft on the matte body of the blood
-	vec3 L = normalize(vec3(-0.45, 0.55, 0.75));
-	float ndl = dot(n, L);
-	c *= 0.75 + 0.35 * ndl;
-	// its volume shows as shading, not shine: darker where the surface curves
-	// away at the edges, a touch lighter on top facing the light
-	float curve = clamp(length(n.xy) * 1.6, 0.0, 1.0);
-	c *= mix(1.0, 0.45, curve * curve) * (1.0 + 0.25 * max(ndl - 0.6, 0.0));
-	// no white highlight (that is what made it look like plastic): the room is
-	// dark, so the wet surface only catches a faint, tiny glint, tinted red by
-	// the blood itself
-	vec3 refl = reflect(vec3(0.0, 0.0, -1.0), n);
-	float spec = pow(max(dot(refl, L), 0.0), 200.0) * 0.22;
-	c += vec3(0.55, 0.28, 0.26) * spec * gloss * smoothstep(0.3, 0.9, thick);
-
-	float cover = smoothstep(0.0, 0.0006, h0);                // soft, anti-aliased edge
-	return mix(col, c, cover);
-}
-
 void main()
 {
 	vec2 res = uTDOutputInfo.res.zw;
@@ -343,7 +201,6 @@ void main()
 	sk = mix(sk, vec3(0.015, 0.01, 0.012), max(lashUp, lashLo * 0.7));
 
 	vec3 col = mix(sk, eye, inside);
-	col = bloodTear(col, uv, vec2(lookUp, blink), px);
 
 	// ---- vignette and grain ----
 	float vig = smoothstep(1.15, 0.25, length(uv * vec2(0.85, 1.25)));
