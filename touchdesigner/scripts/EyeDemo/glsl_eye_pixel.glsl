@@ -173,6 +173,8 @@ vec3 skin(vec2 uv)
 // the eye's key light and darkens the skin where it touches it.
 const float TEAR_X = -0.17;   // where the tear wells up on the lower lid
 const vec3 KEY_L = vec3(-0.45, 0.55, 0.75);   // the eye's key light (normalized below)
+const float DROP_SIZE = 0.68;   // drawn drop size vs the simulated one (smaller = more discreet)
+const float TRAIL_SIZE = 0.80;  // trail width
 
 // Lower lid height at x: same shape as the eye opening in main().
 float lowerLidY(float x, float lookUp, float blink)
@@ -230,7 +232,7 @@ Tear gT;
 
 void setupTear(vec2 lid)
 {
-	gT.age = uTear.x; gT.head = uTear.y; gT.r = max(uTear.z, 1e-4); gT.seed = uTearSeed;
+	gT.age = uTear.x; gT.head = uTear.y; gT.r = max(uTear.z * DROP_SIZE, 1e-4); gT.seed = uTearSeed;
 	gT.sq = clamp(uTearStretch, -0.35, 1.0);
 	gT.lid = lid;
 	gT.lidY = lowerLidY(TEAR_X, lid.x, lid.y);
@@ -248,7 +250,7 @@ void setupTear(vec2 lid)
 // Trail width at distance s below the lid: wider near the source, ragged.
 float trailW(float s)
 {
-	return 0.42 * mix(0.026, max(gT.r, 0.008), clamp(s / max(gT.head, 1e-3), 0.0, 1.0))
+	return TRAIL_SIZE * mix(0.026, max(gT.r, 0.010), clamp(s / max(gT.head, 1e-3), 0.0, 1.0))
 		 * (0.75 + 0.5 * noise(vec2(s * 35.0, gT.seed + 7.0)))
 		 * (0.9 + 0.2 * noise(vec2(s * 60.0, gT.seed + 3.0)));
 }
