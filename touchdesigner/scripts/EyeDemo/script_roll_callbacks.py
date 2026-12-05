@@ -27,8 +27,7 @@ def onCook(scriptOp):
 	# starts over when TouchDesigner restarts, so ignore odd steps.
 	now = time.monotonic()
 	dt = now - scriptOp.fetch('last', now)
-	if dt < 0 or dt > 0.25:
-		dt = 0.0
+	dt = min(max(dt, 0.0), 0.1)   # a long gap counts as one short step
 	scriptOp.store('last', now)
 
 	roll = scriptOp.fetch('roll', 0.0)

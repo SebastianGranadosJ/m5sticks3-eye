@@ -12,15 +12,18 @@
 //   uRoll   "possessed" roll, in turns (0..1): the eyeball turns upward around
 //           its horizontal axis, so the pupil goes over the top, round the
 //           back and comes back from the bottom (script_roll, KEY1 held)
-//   uTear   seconds since a tear of blood started, or -1 for none
-//           (script_tear, KEY1 click)
+//   uTear   tear of blood (script_tear, KEY1 click): x = seconds since it
+//           started (-1 = none), y = how far the drop has run below the lid,
+//           z = drop radius, w = drop speed (screen units)
+//   uTearSeed  random per tear, so each one takes its own path
 
 uniform vec2 uLook;
 uniform float uBlink;
 uniform float uPupil;
 uniform float uTime;
 uniform float uRoll;
-uniform float uTear;
+uniform vec4 uTear;
+uniform float uTearSeed;
 
 out vec4 fragColor;
 
@@ -151,6 +154,11 @@ vec3 skin(vec2 uv)
 }
 
 // ---------------------------------------------------------------- blood tear
+// The drop itself is simulated in script_tear; this draws it. The blood is a
+// height field (how thick it is at each point) lit like the eye: the skin is
+// seen through it (thin = translucent red, thick = deep red), the same key
+// light gives it a wet highlight, and light focused through the drop glows on
+// its far side. It darkens and loses its shine as it dries.
 const float TEAR_X = -0.17;   // where the tear wells up on the lower lid
 
 // Lower lid height at x: same shape as the eye opening in main().
@@ -161,44 +169,102 @@ float lowerLidY(float x, float lookUp, float blink)
 	return mix(-(0.21 - 0.02 * lookUp) * f, -0.06 * f, blink * 0.25);
 }
 
-// The path of the tear: it wanders a little sideways as it runs down.
-float tearX(float y, float lidY)
+// Where the running drop is at distance s below the lid: it wanders sideways.
+float tearPathX(float s, float seed)
 {
-	float below = lidY - y;
-	return TEAR_X + 0.008 * sin(below * 28.0) * smoothstep(0.0, 0.05, below);
+	return TEAR_X + 0.011 * (noise(vec2(s * 7.0, seed)) * 2.0 - 1.0)
+				  + 0.004 * sin(s * 23.0 + seed);
 }
 
-// Draws the tear over the finished image: a drop swells on the lower lid,
-// then runs down the skin (speeding up) and leaves a trail that fades.
-vec3 bloodTear(vec3 col, vec2 uv, float age, float lidY, float px)
+// Blood thickness at uv (screen units). lid = (lookUp, blink).
+float tearHeight(vec2 uv, vec2 lid)
 {
-	if (age < 0.0) return col;
-	const float SWELL = 0.55;                                 // seconds it grows before it runs
-	float r = 0.027 * smoothstep(0.0, SWELL, age);
-	float run = max(age - SWELL, 0.0);
-	float dropY = lidY - r * 1.1 - 0.06 * pow(run, 1.5);
-	vec2 c = vec2(tearX(dropY, lidY), dropY);
-	float fade = 1.0 - smoothstep(4.0, 8.5, age);
+	float age = uTear.x;
+	if (age < 0.0) return 0.0;
+	float head = uTear.y, r = uTear.z, speed = uTear.w, seed = uTearSeed;
+	float fade = 1.0 - smoothstep(11.0, 16.0, age);
+	float lidY = lowerLidY(TEAR_X, lid.x, lid.y);
+	float lowerHere = lowerLidY(uv.x, lid.x, lid.y);
+	float onSkin = smoothstep(-0.002, 0.003, lowerHere - uv.y);   // below the lower lid
 
-	vec3 blood = vec3(0.50, 0.01, 0.03);
+	// pool along the lid margin, spreading from where the tear wells up
+	float spread = 0.04 + 0.07 * smoothstep(0.0, 2.0, age);
+	float pool = exp(-pow((uv.y - lowerHere + 0.001) / 0.0042, 2.0))
+			   * exp(-pow((uv.x - TEAR_X) / spread, 2.0))
+			   * 0.006 * smoothstep(0.0, 0.5, age);
 
-	// trail: from the lid down to the drop, thinner as it goes
-	float onTrail = step(dropY, uv.y) * step(uv.y, lidY + 0.004);
-	float w = mix(0.0055, 0.0095, clamp((uv.y - dropY) / max(lidY - dropY, 1e-3), 0.0, 1.0));
-	float trail = smoothstep(w + px, w - px, abs(uv.x - tearX(uv.y, lidY))) * onTrail;
-	col = mix(col, blood * mix(0.8, 1.15, smoothstep(0.0, w, abs(uv.x - tearX(uv.y, lidY)) * -1.0 + w)), trail * 0.92 * fade);
+	// trail: a thin film from the lid down to the drop, wider near the source
+	float s = lidY - uv.y;
+	float trail = 0.0;
+	if (s > 0.0 && s < head)
+	{
+		float w = 0.42 * mix(0.030, max(r, 0.008), s / max(head, 1e-3))
+				* (0.75 + 0.5 * noise(vec2(s * 35.0, seed + 7.0)))
+				* (0.9 + 0.2 * noise(vec2(s * 60.0, seed + 3.0)));     // ragged edges
+		float dx = abs(uv.x - tearPathX(s, seed)) / w;
+		// a flat film, a little thicker at its edges (where blood collects as it
+		// dries), not a rounded tube
+		float film = pow(max(1.0 - dx * dx, 0.0), 0.35);
+		float rim = smoothstep(0.55, 0.9, dx) * (1.0 - smoothstep(0.9, 1.0, dx));
+		trail = (0.7 * film + 0.35 * rim) * w * 0.3;
+	}
+	trail *= onSkin;
 
-	// drop: round at the bottom, pulled up into a point
-	vec2 p = uv - c;
-	vec2 q = vec2(p.x, p.y > 0.0 ? p.y * 0.55 : p.y);
-	float d = length(q) - r;
-	float drop = smoothstep(px, -px, d);
-	vec3 dropCol = mix(vec3(0.85, 0.06, 0.07), blood * 0.7, smoothstep(-r, 0.0, d));   // lit center, dark rim
-	col = mix(col, dropCol, drop * fade);
-	// wet highlight
-	float hl = smoothstep(r * 0.3, r * 0.1, length(p - vec2(-0.35, 0.3) * r));
-	col += vec3(0.9, 0.75, 0.75) * hl * drop * fade;
-	return col;
+	// the drop: a dome, stretched while it runs, with a longer tail on top
+	float st = 1.0 + min(speed * 3.0, 0.45);
+	vec2 c = vec2(tearPathX(head, seed), lidY - head - r * 0.9);
+	vec2 q = uv - c;
+	q.x *= sqrt(st) / max(r, 1e-4);
+	q.y /= max(r, 1e-4) * st * (q.y > 0.0 ? 1.45 : 0.85);
+	float drop = sqrt(max(1.0 - dot(q, q), 0.0)) * r * 0.85;
+	drop *= smoothstep(-0.004, 0.002, lowerHere - uv.y);
+
+	// smooth union of drop and trail
+	float k = 0.002;
+	float hmax = max(drop, trail);
+	float blend = max(k - abs(drop - trail), 0.0) / k;
+	return (max(hmax + blend * blend * k * 0.25, pool)) * fade;
+}
+
+vec3 bloodTear(vec3 col, vec2 uv, vec2 lid, float px)
+{
+	if (uTear.x < 0.0) return col;
+	float h0 = tearHeight(uv, lid);
+	float hx = tearHeight(uv + vec2(px, 0.0), lid);
+	float hy = tearHeight(uv + vec2(0.0, px), lid);
+	// soft shadow on the skin, down and right of the blood (the key light is up left)
+	float hs = tearHeight(uv + vec2(-0.004, 0.004), lid);
+	col *= 1.0 - 0.35 * smoothstep(0.0, 0.004, hs) * (1.0 - smoothstep(0.0, 0.0006, h0));
+	if (max(h0, max(hx, hy)) <= 0.0) return col;
+
+	vec3 n = normalize(vec3(-(hx - h0) / px, -(hy - h0) / px, 1.0));
+	float thick = h0 / 0.016;                                 // ~1 in the middle of the drop
+	float dry = smoothstep(3.0, 10.0, uTear.x);
+	float gloss = 1.0 - 0.65 * dry;
+
+	// the skin seen through the blood: red passes, the rest is absorbed
+	vec3 blood = vec3(0.40, 0.012, 0.02);
+	vec3 c = col * exp(-thick * vec3(1.4, 9.0, 8.0)) * 0.7
+		   + blood * (1.0 - exp(-thick * 3.0));
+	c = mix(c, c * vec3(0.55, 0.32, 0.28), dry);              // drying: darker, browner
+
+	// same lights as the eyeball
+	vec3 L = normalize(vec3(-0.45, 0.55, 0.75));
+	float ndl = dot(n, L);
+	c *= 0.72 + 0.4 * ndl;
+	// light focused through the drop glows on the side away from the light
+	float caustic = pow(max(dot(normalize(n.xy + 1e-5), -normalize(L.xy)), 0.0), 3.0)
+				  * clamp(length(n.xy) * 2.0, 0.0, 1.0) * clamp(thick, 0.0, 1.0);
+	c += vec3(0.75, 0.05, 0.05) * caustic * 0.35 * (1.0 - dry);
+	// wet highlights and a cool rim
+	vec3 refl = reflect(vec3(0.0, 0.0, -1.0), n);
+	float spec = pow(max(dot(refl, L), 0.0), 90.0) * 1.6;
+	spec += pow(max(dot(refl, normalize(vec3(0.6, 0.3, 0.75))), 0.0), 25.0) * 0.22;
+	float fres = pow(1.0 - n.z, 2.0);
+	c += vec3(spec) * gloss + vec3(0.25, 0.3, 0.38) * fres * 0.25 * gloss;
+
+	float cover = smoothstep(0.0, 0.0006, h0);                // soft, anti-aliased edge
+	return mix(col, c, cover);
 }
 
 void main()
@@ -255,7 +321,7 @@ void main()
 	sk = mix(sk, vec3(0.015, 0.01, 0.012), max(lashUp, lashLo * 0.7));
 
 	vec3 col = mix(sk, eye, inside);
-	col = bloodTear(col, uv, uTear, lowerLidY(TEAR_X, lookUp, blink), px);
+	col = bloodTear(col, uv, vec2(lookUp, blink), px);
 
 	// ---- vignette and grain ----
 	float vig = smoothstep(1.15, 0.25, length(uv * vec2(0.85, 1.25)));
