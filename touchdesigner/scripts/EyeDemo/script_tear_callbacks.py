@@ -2,9 +2,11 @@
 Eye demo - tear of blood.
 
 Every KEY1 click (input 0: btn/a/click, a counter that goes up by one per
-click) starts a new tear. Up to MAX_TEARS run at once, so tears pile up
-instead of replacing each other: a new one follows close to the path of the
-one before it and runs more easily over its wet trail. This script runs a
+click) starts a new tear, but only once the previous one is completely gone
+(ONE_AT_A_TIME): clicks while a tear is still showing are ignored. With
+ONE_AT_A_TIME = False up to MAX_TEARS run at once and pile up: a new one
+follows close to the path of the one before it and runs more easily over its
+wet trail. This script runs a
 small simulation of each drop and the shader draws them (uTear0..3 and
 uTearSeeds on glsl_eye):
 
@@ -45,7 +47,8 @@ SAG = 0.45          # stretch of the bead hanging on the lid, just before it bre
 STRETCH = 4.0       # stretch per unit of speed
 SPRING = 150.0      # stiffness of the drop's shape (how fast it wobbles)
 DAMP = 6.0          # how fast the wobble dies out
-MAX_TEARS = 4       # tears running at once; a click beyond that replaces the oldest
+ONE_AT_A_TIME = True   # ignore clicks until the previous tear is gone
+MAX_TEARS = 4       # tears running at once (when not ONE_AT_A_TIME); a click beyond that replaces the oldest
 WET_GRIP = 0.65     # grip over another tear's wet trail, vs dry skin
 FOLLOW = 0.37       # how far a new tear's path is from the one before (0 = same path)
 
@@ -122,9 +125,10 @@ def onCook(scriptOp):
 
 	tears = _state['tears']          # oldest first
 	if count is not None and _state['count'] is not None and count != _state['count']:
-		if len(tears) >= MAX_TEARS:
-			tears.pop(0)
-		tears.append(_new_tear(tears))
+		if not (ONE_AT_A_TIME and tears):        # one at a time: wait until it is gone
+			if len(tears) >= MAX_TEARS:
+				tears.pop(0)
+			tears.append(_new_tear(tears))
 	if count is not None:
 		_state['count'] = count
 
