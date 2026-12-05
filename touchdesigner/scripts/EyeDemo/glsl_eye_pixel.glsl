@@ -159,8 +159,8 @@ vec3 skin(vec2 uv)
 // The drop itself is simulated in script_tear; this draws it. The blood is a
 // height field (how thick it is at each point) lit like the eye. Blood is
 // dense and dark: even a thin film hides the skin, thin edges glow deep red
-// where light gets in, and the surface is matte with a small wet highlight
-// from the same key light. It turns brown-black as it dries.
+// where light gets in, and the surface is matte: it only catches a faint
+// red glint from the same key light. It turns brown-black as it dries.
 const float TEAR_X = -0.17;   // where the tear wells up on the lower lid
 
 // Lower lid height at x: same shape as the eye opening in main().
@@ -273,12 +273,17 @@ vec3 bloodTear(vec3 col, vec2 uv, vec2 lid, float px)
 	// same key light as the eyeball, soft on the matte body of the blood
 	vec3 L = normalize(vec3(-0.45, 0.55, 0.75));
 	float ndl = dot(n, L);
-	c *= 0.65 + 0.5 * ndl;
-	// a small wet highlight, a little warm, broken up by the surface
+	c *= 0.75 + 0.35 * ndl;
+	// its volume shows as shading, not shine: darker where the surface curves
+	// away at the edges, a touch lighter on top facing the light
+	float curve = clamp(length(n.xy) * 1.6, 0.0, 1.0);
+	c *= mix(1.0, 0.45, curve * curve) * (1.0 + 0.25 * max(ndl - 0.6, 0.0));
+	// no white highlight (that is what made it look like plastic): the room is
+	// dark, so the wet surface only catches a faint, tiny glint, tinted red by
+	// the blood itself
 	vec3 refl = reflect(vec3(0.0, 0.0, -1.0), n);
-	float spec = pow(max(dot(refl, L), 0.0), 70.0) * 0.4;
-	spec += pow(max(dot(refl, L), 0.0), 12.0) * 0.035;
-	c += vec3(1.0, 0.82, 0.8) * spec * gloss * smoothstep(0.1, 0.6, thick);
+	float spec = pow(max(dot(refl, L), 0.0), 200.0) * 0.22;
+	c += vec3(0.55, 0.28, 0.26) * spec * gloss * smoothstep(0.3, 0.9, thick);
 
 	float cover = smoothstep(0.0, 0.0006, h0);                // soft, anti-aliased edge
 	return mix(col, c, cover);
