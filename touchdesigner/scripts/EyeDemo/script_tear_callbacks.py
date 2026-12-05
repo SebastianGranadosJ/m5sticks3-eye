@@ -10,7 +10,7 @@ and the shader draws it (uTear / uTearSeed on glsl_eye):
    down; the skin holds it back ("pinning"), more in some spots than others,
    so it runs in fits and starts: it slows, sticks, lurches on. It leaves
    blood behind as it goes, so it shrinks, and the pool keeps feeding it for
-   a moment. When it gets too small to beat the skin's grip, it stops.
+   a moment, until it runs off the bottom of the image.
 3. Drying: the trail darkens, loses its shine and fades away.
 
 Output channels (all in screen units: 1 = the image height):
@@ -29,12 +29,12 @@ import math
 import random
 import time
 
-TEAR_LIFE = 16.0    # seconds until the tear is completely gone
+TEAR_LIFE = 9.0     # seconds until the tear is completely gone
 POOL_TIME = 0.8     # seconds the bead swells on the lid before it breaks off
 BEAD_R = 0.030      # bead radius when it breaks off
 FEED = 0.012        # radius the pool keeps adding per second, right after it breaks off
 FEED_DECAY = 1.1    # seconds for that feed to dry up
-LOSS = 0.075        # radius left behind in the trail per unit run
+LOSS = 0.045        # radius left behind in the trail per unit run
 PULL = 11.0         # speed per unit of radius above the skin's grip
 INERTIA = 7.0       # how fast the speed follows the pull (1/s)
 SAG = 0.45          # stretch of the bead hanging on the lid, just before it breaks off
@@ -54,7 +54,7 @@ def _grip(s, seed):
 	g = 0.0
 	for k, (f, a) in enumerate(((23.0, 0.55), (51.0, 0.30), (97.0, 0.15))):
 		g += a * math.sin(s * f + seed * (k + 1) * 2.399)
-	return 0.021 + 0.009 * g            # 0.012 .. 0.030
+	return 0.019 + 0.008 * g            # 0.011 .. 0.027
 
 
 def onCook(scriptOp):
