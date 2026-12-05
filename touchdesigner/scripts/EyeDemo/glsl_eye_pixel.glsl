@@ -306,7 +306,7 @@ float tearOne(vec3 p)
 	float d = smin(drop, tail, r * 0.5);
 	d = smin(d, trail, 0.006);
 	d = smin(d, pool, 0.006);
-	return d + (1.0 - gT.fade) * 0.004;   // dries thinner as it fades
+	return d;
 }
 
 // Distance to all the blood: every running tear, flowing into each other.
@@ -366,7 +366,9 @@ vec3 bloodTear(vec3 col, vec2 uv, vec2 lid, float px)
 	float sh = tearShadow(vec3(uv, 0.0004));
 	float contact = smoothstep(0.0, 0.006, dSkin);
 	vec3 skinCol = col * mix(0.55, 1.0, sh) * mix(0.75, 1.0, contact);
-	col = mix(col, skinCol, onSkin);
+	float fadeMax = 0.0;                                      // the shadow goes with the blood
+	for (int i = 0; i < gCount; i++) fadeMax = max(fadeMax, gTs[i].fade);
+	col = mix(col, skinCol, onSkin * fadeMax);
 
 	// ray straight down from above the blood
 	vec3 ro = vec3(uv, 0.05), rd = vec3(0.0, 0.0, -1.0);
@@ -384,7 +386,17 @@ vec3 bloodTear(vec3 col, vec2 uv, vec2 lid, float px)
 
 	vec3 p = ro + rd * t;
 	vec3 n = tearNormal(p);
-	float dry = smoothstep(1.5, 6.0, tearAgeAt(p));
+	float ageHere = tearAgeAt(p);
+	float dry = smoothstep(1.5, 6.0, ageHere);
+	// fading out: dry blood flakes away in patches, thin edges first, instead
+	// of the whole trail vanishing at once (same timing: gone by TEAR_LIFE)
+	float fadeHere = clamp((9.0 - ageHere) / 3.5, 0.0, 1.0);  // 1 until 5.5 s, 0 at 9 s
+	float flake = noise(p.xy * 70.0 + 3.1) * 0.65 + noise(p.xy * 190.0 + 8.7) * 0.35;
+	flake = clamp((flake - 0.25) / 0.5, 0.0, 1.0);
+	float thin = 1.0 - smoothstep(0.0, 0.004, p.z);
+	float order = clamp(0.7 * flake + 0.3 * thin, 0.0, 1.0);    // 1 = goes first
+	float when = mix(0.04, 0.9, order);                        // fade level where this spot goes
+	float alpha = smoothstep(when - 0.07, when + 0.07, fadeHere);
 
 	// the light goes in (bending) and travels through the blood to the skin
 	vec3 rr = refract(rd, n, 1.0 / 1.36);
@@ -414,7 +426,7 @@ vec3 bloodTear(vec3 col, vec2 uv, vec2 lid, float px)
 	// soft edge where the film meets the skin
 	float cover = smoothstep(0.0, px * 1.5, -dSkin) * onSkin;
 	cover = max(cover, onSkin * step(0.0004, p.z));
-	return mix(col, c, cover);
+	return mix(col, c, cover * alpha);
 }
 
 void main()
