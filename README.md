@@ -7,6 +7,10 @@ An eye that follows an **M5Stack StickS3**, built on [m5sticks3-touchdesigner-br
 
 It is also a template: a project that uses the bridge without changing it.
 
+| TouchDesigner | Stick screen (while locked) |
+|---|---|
+| <img src="docs/eye_touchdesigner.png" width="480" alt="The 3D eye rendered in TouchDesigner"> | <img src="docs/eye_stick.png" width="360" alt="The eye on the StickS3's screen"> |
+
 > [Leer en español](#español)
 
 ## What's in the repo
@@ -18,6 +22,7 @@ It is also a template: a project that uses the bridge without changing it.
 | `platformio.ini` | Builds the bridge firmware together with `stick/` |
 | `touchdesigner/eye.toe` | The TouchDesigner project: S3Bridge + `eye_demo` + `window_eye` |
 | `touchdesigner/scripts/EyeDemo/glsl_eye_pixel.glsl` | The eye shader (synced into `eye.toe`) |
+| `docs/` | Screenshots |
 
 ## Get it
 
@@ -78,6 +83,10 @@ Un ojo que sigue a un **M5Stack StickS3**, hecho sobre [m5sticks3-touchdesigner-
 - **En el stick:** mientras la recalibración está bloqueada (KEY1 + KEY2 durante 1 s), la pantalla del stick muestra un ojo parecido. Mira hacia donde inclinas el stick, mira de reojo cuando lo giras, parpadea con los taps y la pupila late con la música.
 
 También sirve de plantilla: un proyecto que usa el bridge sin modificarlo.
+
+| TouchDesigner | Pantalla del stick (bloqueado) |
+|---|---|
+| <img src="docs/eye_touchdesigner.png" width="480" alt="El ojo 3D en TouchDesigner"> | <img src="docs/eye_stick.png" width="360" alt="El ojo en la pantalla del StickS3"> |
 
 ### Cómo empezar
 
