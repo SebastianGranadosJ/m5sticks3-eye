@@ -17,6 +17,8 @@
 //           z = drop radius, w = drop speed (screen units)
 //   uTearSeed  random per tear, so each one takes its own path
 //   uTearStretch  the drop's shape: 0 round, > 0 long and thin, < 0 squashed
+//   uTearFluid  1 = draw the blood simulated by glsl_blood (input 0: r = thickness,
+//               g = dryness) instead of the drop drawn from uTear (Fluid tear par)
 
 uniform vec2 uLook;
 uniform float uBlink;
@@ -26,6 +28,7 @@ uniform float uRoll;
 uniform vec4 uTear;
 uniform float uTearSeed;
 uniform float uTearStretch;
+uniform float uTearFluid;
 
 out vec4 fragColor;
 
@@ -159,8 +162,8 @@ vec3 skin(vec2 uv)
 // The drop itself is simulated in script_tear; this draws it. The blood is a
 // height field (how thick it is at each point) lit like the eye. Blood is
 // dense and dark: even a thin film hides the skin, thin edges glow deep red
-// where light gets in, and the surface is matte with a small wet highlight
-// from the same key light. It turns brown-black as it dries.
+// where light gets in, and the surface is matte: it only catches a faint
+// red glint from the same key light. It turns brown-black as it dries.
 const float TEAR_X = -0.17;   // where the tear wells up on the lower lid
 
 // Lower lid height at x: same shape as the eye opening in main().
@@ -242,14 +245,30 @@ float tearHeight(vec2 uv, vec2 lid)
 	return (max(hmax + blend * blend * k * 0.25, pool)) * fade;
 }
 
+// Simulated blood (glsl_blood) at uv: r = thickness, g = dryness.
+vec2 fluidBlood(vec2 uv)
+{
+	vec2 res = uTDOutputInfo.res.zw;
+	return texture(sTD2DInputs[0], uv * (res.y / res) + 0.5).rg;
+}
+
+// Blood thickness at uv, from the simulation or from the drawn drop.
+float bloodHeight(vec2 uv, vec2 lid)
+{
+	return uTearFluid > 0.5 ? fluidBlood(uv).r : tearHeight(uv, lid);
+}
+
 vec3 bloodTear(vec3 col, vec2 uv, vec2 lid, float px)
 {
-	if (uTear.x < 0.0) return col;
-	float h0 = tearHeight(uv, lid);
-	float hx = tearHeight(uv + vec2(px, 0.0), lid);
-	float hy = tearHeight(uv + vec2(0.0, px), lid);
+	bool fluid = uTearFluid > 0.5;
+	if (!fluid && uTear.x < 0.0) return col;
+	// the simulation is coarser than the image: take slopes over one of its cells
+	float e = fluid ? 1.0 / uTD2DInfos[0].res.w : px;
+	float h0 = bloodHeight(uv, lid);
+	float hx = bloodHeight(uv + vec2(e, 0.0), lid);
+	float hy = bloodHeight(uv + vec2(0.0, e), lid);
 	// soft shadow on the skin, down and right of the blood (the key light is up left)
-	float hs = tearHeight(uv + vec2(-0.004, 0.004), lid);
+	float hs = bloodHeight(uv + vec2(-0.004, 0.004), lid);
 	col *= 1.0 - 0.35 * smoothstep(0.0, 0.004, hs) * (1.0 - smoothstep(0.0, 0.0006, h0));
 	if (max(h0, max(hx, hy)) <= 0.0) return col;
 
@@ -257,10 +276,10 @@ vec3 bloodTear(vec3 col, vec2 uv, vec2 lid, float px)
 	// surface is not perfectly smooth, so the highlight is small and broken up
 	// (a smooth, bright, glowing surface is what made it look like plastic)
 	float thick = h0 / 0.008;
-	float dry = smoothstep(1.5, 6.0, uTear.x);
+	float dry = fluid ? smoothstep(0.2, 0.9, fluidBlood(uv).g) : smoothstep(1.5, 6.0, uTear.x);
 	float gloss = 1.0 - 0.8 * dry;
 	vec2 micro = vec2(noise(uv * 90.0 + uTearSeed), noise(uv * 90.0 + uTearSeed + 17.0)) - 0.5;
-	vec3 n = normalize(vec3(-(hx - h0) / px + micro.x * 0.2, -(hy - h0) / px + micro.y * 0.2, 1.0));
+	vec3 n = normalize(vec3(-(hx - h0) / e + micro.x * 0.2, -(hy - h0) / e + micro.y * 0.2, 1.0));
 
 	// the skin seen through the blood: only a little deep red passes
 	vec3 blood = vec3(0.13, 0.004, 0.006);
@@ -273,12 +292,17 @@ vec3 bloodTear(vec3 col, vec2 uv, vec2 lid, float px)
 	// same key light as the eyeball, soft on the matte body of the blood
 	vec3 L = normalize(vec3(-0.45, 0.55, 0.75));
 	float ndl = dot(n, L);
-	c *= 0.65 + 0.5 * ndl;
-	// a small wet highlight, a little warm, broken up by the surface
+	c *= 0.75 + 0.35 * ndl;
+	// its volume shows as shading, not shine: darker where the surface curves
+	// away at the edges, a touch lighter on top facing the light
+	float curve = clamp(length(n.xy) * 1.6, 0.0, 1.0);
+	c *= mix(1.0, 0.45, curve * curve) * (1.0 + 0.25 * max(ndl - 0.6, 0.0));
+	// no white highlight (that is what made it look like plastic): the room is
+	// dark, so the wet surface only catches a faint, tiny glint, tinted red by
+	// the blood itself
 	vec3 refl = reflect(vec3(0.0, 0.0, -1.0), n);
-	float spec = pow(max(dot(refl, L), 0.0), 70.0) * 0.4;
-	spec += pow(max(dot(refl, L), 0.0), 12.0) * 0.035;
-	c += vec3(1.0, 0.82, 0.8) * spec * gloss * smoothstep(0.1, 0.6, thick);
+	float spec = pow(max(dot(refl, L), 0.0), 200.0) * 0.22;
+	c += vec3(0.55, 0.28, 0.26) * spec * gloss * smoothstep(0.3, 0.9, thick);
 
 	float cover = smoothstep(0.0, 0.0006, h0);                // soft, anti-aliased edge
 	return mix(col, c, cover);

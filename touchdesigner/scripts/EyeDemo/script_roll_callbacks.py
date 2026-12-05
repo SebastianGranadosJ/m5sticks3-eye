@@ -14,6 +14,11 @@ import time
 
 SPIN_UP = 5.0   # how fast it reaches full speed (1/s); higher = snappier start
 
+# State kept in the module, not in the operator's storage: storing values on
+# the operator itself every cook makes it depend on itself (a cook dependency
+# loop warning).
+_state = {'last': None, 'roll': 0.0, 'speed': 0.0}
+
 
 def onCook(scriptOp):
 	scriptOp.clear()
@@ -23,15 +28,15 @@ def onCook(scriptOp):
 	if src is not None and src.numChans:
 		held = src[0].eval() > 0.5
 
-	# Real time step. Stored times are saved with the .toe and time.monotonic()
-	# starts over when TouchDesigner restarts, so ignore odd steps.
+	# Real time step.
 	now = time.monotonic()
-	dt = now - scriptOp.fetch('last', now)
+	last = _state['last']
+	dt = now - last if last is not None else 0.0
 	dt = min(max(dt, 0.0), 0.1)   # a long gap counts as one short step
-	scriptOp.store('last', now)
+	_state['last'] = now
 
-	roll = scriptOp.fetch('roll', 0.0)
-	speed = scriptOp.fetch('speed', 0.0)
+	roll = _state['roll']
+	speed = _state['speed']
 	rate = max(0.05, parent.EyeDemo.par.Rollspeed.eval())
 
 	if held or roll > 0.0:
@@ -42,8 +47,8 @@ def onCook(scriptOp):
 		elif roll >= 1.0:
 			roll, speed = 0.0, 0.0   # released: the turn is done, look ahead again
 
-	scriptOp.store('roll', roll)
-	scriptOp.store('speed', speed)
+	_state['roll'] = roll
+	_state['speed'] = speed
 
 	scriptOp.numSamples = 1
 	scriptOp.appendChan('roll')[0] = roll
