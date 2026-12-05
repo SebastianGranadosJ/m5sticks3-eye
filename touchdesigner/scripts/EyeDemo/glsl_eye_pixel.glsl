@@ -16,6 +16,7 @@
 //           started (-1 = none), y = how far the drop has run below the lid,
 //           z = drop radius, w = drop speed (screen units)
 //   uTearSeed  random per tear, so each one takes its own path
+//   uTearStretch  the drop's shape: 0 round, > 0 long and thin, < 0 squashed
 
 uniform vec2 uLook;
 uniform float uBlink;
@@ -24,6 +25,7 @@ uniform float uTime;
 uniform float uRoll;
 uniform vec4 uTear;
 uniform float uTearSeed;
+uniform float uTearStretch;
 
 out vec4 fragColor;
 
@@ -189,8 +191,9 @@ float tearHeight(vec2 uv, vec2 lid)
 
 	// pool along the lid margin, spreading from where the tear wells up
 	float spread = 0.04 + 0.07 * smoothstep(0.0, 2.0, age);
-	float pool = exp(-pow((uv.y - lowerHere + 0.001) / 0.0042, 2.0))
-			   * exp(-pow((uv.x - TEAR_X) / spread, 2.0))
+	// (squares written out: pow() of a negative number is undefined in GLSL)
+	float py = (uv.y - lowerHere + 0.001) / 0.0042, pxx = (uv.x - TEAR_X) / spread;
+	float pool = exp(-py * py) * exp(-pxx * pxx)
 			   * 0.006 * smoothstep(0.0, 0.5, age);
 
 	// trail: a thin film from the lid down to the drop, wider near the source
@@ -210,19 +213,32 @@ float tearHeight(vec2 uv, vec2 lid)
 	}
 	trail *= onSkin;
 
-	// the drop: a dome, stretched while it runs, with a longer tail on top
-	float st = 1.0 + min(speed * 3.0, 0.45);
-	vec2 c = vec2(tearPathX(head, seed), lidY - head - r * 0.9);
-	vec2 q = uv - c;
-	q.x *= sqrt(st) / max(r, 1e-4);
-	q.y /= max(r, 1e-4) * st * (q.y > 0.0 ? 1.45 : 0.85);
-	float drop = sqrt(max(1.0 - dot(q, q), 0.0)) * r * 0.85;
+	// the drop: a dome whose shape keeps changing as it runs. uTearStretch (a
+	// spring in script_tear) makes it long and thin when it lurches, round or
+	// squashed and wide when it sticks, and it wobbles in between. It leans
+	// along its path and its outline shifts as it catches on the skin.
+	float sq = clamp(uTearStretch, -0.35, 1.0);
+	float st = 1.0 + sq;
+	float slope = (tearPathX(head + 0.01, seed) - tearPathX(max(head - 0.01, 0.0), seed))
+				/ (head + 0.01 - max(head - 0.01, 0.0));
+	vec2 c = vec2(tearPathX(head, seed), lidY - head - r * (0.55 + 0.35 * st));
+	vec2 q = (uv - c) / max(r, 1e-4);
+	q.x += slope * q.y;                                       // lean along the path
+	vec2 dir = normalize(q + 1e-5);
+	float edge = 1.0 + (0.05 + 0.08 * min(abs(sq), 1.0))
+					 * (noise(dir * 1.7 + vec2(seed, head * 45.0)) * 2.0 - 1.0);
+	q.x *= sqrt(st);                                          // thinner as it stretches
+	q.y /= st * (q.y > 0.0 ? 1.35 + 1.4 * max(sq, 0.0) : 0.85);   // tail grows on top
+	float d2 = dot(q, q) / (edge * edge);
+	float drop = sqrt(max(1.0 - d2, 0.0)) * r * 0.85 * (1.0 - 0.2 * sq);
 	drop *= smoothstep(-0.004, 0.002, lowerHere - uv.y);
 
-	// smooth union of drop and trail
+	// smooth union of drop and trail, only where both are there (without that
+	// check two zeros also "blend" and a film of blood covers the whole image)
 	float k = 0.002;
 	float hmax = max(drop, trail);
 	float blend = max(k - abs(drop - trail), 0.0) / k;
+	blend *= smoothstep(0.0, 0.0004, min(drop, trail));
 	return (max(hmax + blend * blend * k * 0.25, pool)) * fade;
 }
 
