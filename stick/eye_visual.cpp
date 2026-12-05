@@ -1,0 +1,188 @@
+#include "eye_visual.h"
+
+#include <math.h>
+
+// ---- Look ----
+static constexpr float TILT_FULL = 0.45f;   // radians of tilt (~26°) for a full sideways look
+static constexpr float TURN_FULL = 220.0f;  // °/s of turning for a full glance
+static constexpr float LOOK_SMOOTH_S = 0.07f;
+
+// ---- Shape (pixels, for the 240 x 135 screen) ----
+static constexpr float EYE_HALF_W = 106;    // half width of the eye opening
+static constexpr float EYE_UP = 50;         // opening above the center line
+static constexpr float EYE_DOWN = 40;       // opening below the center line
+static constexpr float IRIS_R = 35;
+static constexpr float IRIS_TRAVEL_X = 46;  // how far the iris moves sideways
+static constexpr float IRIS_TRAVEL_Y = 18;
+
+// ---- Blink (ms) ----
+static constexpr uint32_t BLINK_CLOSE_MS = 70, BLINK_HOLD_MS = 30, BLINK_OPEN_MS = 110;
+
+static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+static float rand01() { return (esp_random() & 0xFFFF) / 65535.0f; }
+static uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return M5.Display.color565(r, g, b); }
+
+void EyeVisual::scheduleBlink(uint32_t now) {
+  nextBlinkMs_ = now + 2500 + uint32_t(rand01() * 3500);
+}
+
+void EyeVisual::begin(const VisualContext& ctx) {
+  lookX_ = lookY_ = saccX_ = saccY_ = 0;
+  beatKick_ = surprise_ = 0;
+  pupil_ = 0.36f;
+  nextSaccMs_ = ctx.nowMs + 1000;
+  blinking_ = true;                 // open with a blink, like waking up
+  blinkStartMs_ = ctx.nowMs;
+  scheduleBlink(ctx.nowMs);
+
+  for (int i = 0; i < FIBERS; i++) {
+    fiberAng_[i] = (i + (rand01() - 0.5f) * 0.6f) * 2.0f * PI / FIBERS;
+    fiberLen_[i] = rand01();
+  }
+  // Veins start near the corners and wander toward the iris
+  for (int v = 0; v < VEINS; v++) {
+    float side = (v % 2) ? 1.0f : -1.0f;
+    float x = side * (96 - rand01() * 8), y = (rand01() - 0.5f) * 36;
+    for (int p = 0; p < VEIN_PTS; p++) {
+      veinX_[v][p] = int8_t(clampf(x, -127, 127));
+      veinY_[v][p] = int8_t(clampf(y, -127, 127));
+      x -= side * (5 + rand01() * 6);
+      y += (rand01() - 0.5f) * 10;
+    }
+  }
+}
+
+float EyeVisual::blinkAmount(uint32_t now) {
+  if (!blinking_) return 0;
+  uint32_t e = now - blinkStartMs_;
+  if (e < BLINK_CLOSE_MS) return e / float(BLINK_CLOSE_MS);
+  e -= BLINK_CLOSE_MS;
+  if (e < BLINK_HOLD_MS) return 1;
+  e -= BLINK_HOLD_MS;
+  if (e < BLINK_OPEN_MS) return 1.0f - e / float(BLINK_OPEN_MS);
+  blinking_ = false;
+  return 0;
+}
+
+void EyeVisual::draw(M5Canvas& c, const VisualContext& ctx) {
+  const int W = ctx.width, H = ctx.height;
+  const float cx = W * 0.5f, cy = H * 0.5f + 2;
+  const uint32_t now = ctx.nowMs;
+  const float dt = ctx.dt;
+
+  // ---------------- animation state ----------------
+  if (now >= nextSaccMs_) {                     // tiny random glances keep it alive
+    saccX_ = (rand01() - 0.5f) * 0.36f;
+    saccY_ = (rand01() - 0.5f) * 0.24f;
+    nextSaccMs_ = now + 700 + uint32_t(rand01() * 2600);
+  }
+  // The stick is held upright (tip up), so the screen's long axis is vertical
+  // in the world while the eye is drawn landscape. Map by the tip, like the TD
+  // demo: tip down (= screen's right side down, +tiltX) looks down; tilting
+  // the stick to its sides looks sideways.
+  float ty = ctx.tiltX / TILT_FULL + clampf(ctx.turnX / TURN_FULL, -0.6f, 0.6f) + saccY_;
+  float tx = -ctx.tiltY / TILT_FULL + clampf(-ctx.turnY / TURN_FULL, -0.6f, 0.6f) + saccX_;
+  float k = 1.0f - expf(-dt / LOOK_SMOOTH_S);
+  lookX_ += (clampf(tx, -1, 1) - lookX_) * k;
+  lookY_ += (clampf(ty, -1, 1) - lookY_) * k;
+
+  if (!blinking_ && (ctx.tap || now >= nextBlinkMs_)) {
+    blinking_ = true;
+    blinkStartMs_ = now;
+    scheduleBlink(now);
+  }
+  float blink = blinkAmount(now);
+
+  if (ctx.shake) surprise_ = 1;
+  surprise_ = clampf(surprise_ - dt / 1.2f, 0, 1);
+  if (ctx.beat) beatKick_ = 1;
+  beatKick_ = clampf(beatKick_ - dt / 0.18f, 0, 1);
+  float pupilTarget = 0.34f + 0.26f * clampf(ctx.a.level * 1.4f, 0, 1) - 0.12f * surprise_;
+  pupil_ += (pupilTarget - pupil_) * (1.0f - expf(-dt / 0.12f));
+  float pupilR = IRIS_R * clampf(pupil_ + 0.10f * beatKick_, 0.18f, 0.72f);
+
+  // ---------------- colors ----------------
+  const uint16_t SCLERA = rgb(238, 231, 223), SCLERA_MID = rgb(222, 212, 204), SCLERA_DARK = rgb(196, 182, 176);
+  const uint16_t SCLERA_EDGE = rgb(214, 170, 166);
+  const uint16_t VEIN = rgb(205, 110, 112);
+  const uint16_t IRIS_DEEP = rgb(6, 42, 70), IRIS_TEAL = rgb(16, 140, 150), IRIS_GOLD = rgb(240, 140, 30);
+  const uint16_t FIB_LIGHT = rgb(90, 220, 215), FIB_DARK = rgb(6, 70, 88), FIB_WARM = rgb(255, 190, 80);
+  const uint16_t LIMBUS = rgb(4, 20, 34), COLLAR = rgb(255, 205, 100);
+  const uint16_t SKIN = rgb(38, 13, 17), CREASE = rgb(24, 7, 10), LASH = rgb(6, 2, 3);
+  const uint16_t LID_SHADOW1 = rgb(80, 58, 58), LID_SHADOW2 = rgb(160, 136, 130);
+
+  // ---------------- eyeball ----------------
+  // Round shading: darker toward the edges so the eyeball reads as a sphere
+  c.fillScreen(SCLERA_DARK);
+  c.fillEllipse(int(cx + lookX_ * 8), int(cy), 104, 58, SCLERA_MID);
+  c.fillEllipse(int(cx + lookX_ * 10 - 6), int(cy - 6), 84, 46, SCLERA);
+  c.fillEllipse(int(cx - EYE_HALF_W + 4), int(cy), 20, 30, SCLERA_EDGE);   // pinker corners
+  c.fillEllipse(int(cx + EYE_HALF_W - 4), int(cy), 20, 30, SCLERA_EDGE);
+
+  int vx = int(lookX_ * 10), vy = int(lookY_ * 4);   // veins ride along with the eyeball
+  for (int v = 0; v < VEINS; v++)
+    for (int p = 0; p + 1 < VEIN_PTS; p++)
+      c.drawLine(int(cx) + veinX_[v][p] + vx, int(cy) + veinY_[v][p] + vy,
+                 int(cx) + veinX_[v][p + 1] + vx, int(cy) + veinY_[v][p + 1] + vy, VEIN);
+
+  // ---------------- iris ----------------
+  float ix = cx + lookX_ * IRIS_TRAVEL_X, iy = cy + lookY_ * IRIS_TRAVEL_Y;
+  float sx = 1.0f - 0.22f * fabsf(lookX_), sy = 1.0f - 0.18f * fabsf(lookY_);   // foreshortening
+  auto ell = [&](float r, uint16_t col) {
+    c.fillEllipse(int(ix), int(iy), int(r * sx + 0.5f), int(r * sy + 0.5f), col);
+  };
+  ell(IRIS_R, IRIS_DEEP);
+  ell(IRIS_R * 0.88f, IRIS_TEAL);
+  ell(pupilR + 9, IRIS_GOLD);
+  for (int i = 0; i < FIBERS; i++) {
+    float a = fiberAng_[i], ca = cosf(a), sa = sinf(a);
+    float r0 = pupilR + 1, r1 = IRIS_R * (0.72f + 0.24f * fiberLen_[i]);
+    uint16_t col = (i % 3 == 0) ? FIB_DARK : FIB_LIGHT;
+    c.drawLine(int(ix + ca * r0 * sx), int(iy + sa * r0 * sy),
+               int(ix + ca * r1 * sx), int(iy + sa * r1 * sy), col);
+    if (i % 2 == 0) {                               // warm streaks near the pupil
+      float r2 = pupilR + 6 + 4 * fiberLen_[i];
+      c.drawLine(int(ix + ca * r0 * sx), int(iy + sa * r0 * sy),
+                 int(ix + ca * r2 * sx), int(iy + sa * r2 * sy), FIB_WARM);
+    }
+  }
+  c.drawEllipse(int(ix), int(iy), int((pupilR + 7) * sx), int((pupilR + 7) * sy), COLLAR);
+  c.drawEllipse(int(ix), int(iy), int(IRIS_R * sx), int(IRIS_R * sy), LIMBUS);
+  c.drawEllipse(int(ix), int(iy), int((IRIS_R - 1) * sx), int((IRIS_R - 1) * sy), LIMBUS);
+
+  // ---------------- pupil and highlights ----------------
+  ell(pupilR, TFT_BLACK);
+  c.fillCircle(int(ix - IRIS_R * 0.38f), int(iy - IRIS_R * 0.42f), 5, TFT_WHITE);
+  c.fillCircle(int(ix + IRIS_R * 0.30f), int(iy + IRIS_R * 0.34f), 2, rgb(220, 235, 240));
+
+  // ---------------- eyelids (cover everything outside the opening) ----------------
+  float up = EYE_UP * (1.0f + 0.25f * surprise_) * (1.0f - 0.15f * clampf(lookY_, 0, 1)) + 4 * clampf(-lookY_, 0, 1);
+  float down = EYE_DOWN * (1.0f + 0.15f * surprise_);
+  for (int x = 0; x < W; x++) {
+    float dx = (x - cx) / EYE_HALF_W;
+    float f = fabsf(dx) < 1.0f ? powf(1.0f - dx * dx, 0.72f) : 0.0f;
+    float closedY = cy + 0.15f * down * f;
+    int yu = int(lerpf(cy - up * f, closedY, blink));
+    int yl = int(lerpf(cy + down * f, closedY, blink * 0.3f));
+    if (yl < yu) yl = yu;
+
+    if (yu > 0) c.fillRect(x, 0, 1, yu, SKIN);
+    if (yl < H) c.fillRect(x, yl, 1, H - yl, SKIN);
+    if (f <= 0.02f) continue;
+
+    if (yl - yu > 6) {                               // soft shadow under the lids
+      c.drawPixel(x, yu, LID_SHADOW1);
+      c.drawPixel(x, yu + 1, LID_SHADOW1);
+      c.drawPixel(x, yu + 2, LID_SHADOW2);
+      c.drawPixel(x, yl - 1, LID_SHADOW2);
+    }
+    c.fillRect(x, yu - 3, 1, 3, LASH);               // upper lash line
+    c.drawPixel(x, yl, LASH);                        // lower lash line
+    int creaseY = yu - 7 - int(8 * f);
+    if (creaseY > 0) c.drawPixel(x, creaseY, CREASE);
+  }
+}
+
+// Make this the lock visual (see bridge/firmware/src/visuals/README.md).
+REGISTER_LOCK_VISUAL(EyeVisual);
