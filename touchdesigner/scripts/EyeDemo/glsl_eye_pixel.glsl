@@ -9,22 +9,28 @@
 //   uBlink  0 = open .. 1 = closed
 //   uPupil  0 = normal .. 1 = fully dilated (driven by the mic)
 //   uTime   seconds, for subtle living motion and grain
+//   uRoll   "possessed" roll, in turns (0..1): the eyeball turns upward around
+//           its horizontal axis, so the pupil goes over the top, round the
+//           back and comes back from the bottom (script_roll, KEY1 held)
 
 uniform vec2 uLook;
 uniform float uBlink;
 uniform float uPupil;
 uniform float uTime;
+uniform float uRoll;
 
 out vec4 fragColor;
 
 const float PI = 3.14159265;
 
 // ---------------------------------------------------------------- noise
+// Stable hash (Dave Hoskins' hash12): no blocky artifacts at the back of the
+// eyeball, which only shows while the eye rolls.
 float hash(vec2 p)
 {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
 }
 
 float noise(vec2 p)
@@ -61,6 +67,11 @@ vec3 shadeEye(vec3 n, vec3 rd, out float isIris)
 	vec3 fwd = normalize(vec3(sin(yawA) * cos(pitchA), sin(pitchA), cos(yawA) * cos(pitchA)));
 	vec3 right = normalize(cross(vec3(0, 1, 0), fwd));
 	vec3 up = cross(fwd, right);
+	// possessed roll: turn the whole eye frame upward around its right axis
+	float rollA = uRoll * 2.0 * PI;
+	vec3 rolledFwd = fwd * cos(rollA) + up * sin(rollA);
+	up = up * cos(rollA) - fwd * sin(rollA);
+	fwd = rolledFwd;
 	vec3 l = vec3(dot(n, right), dot(n, up), dot(n, fwd));   // normal in eye space
 
 	float theta = acos(clamp(l.z, -1.0, 1.0));               // angle from the eye's axis

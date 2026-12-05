@@ -4,6 +4,7 @@ An eye that follows an **M5Stack StickS3**, built on [m5sticks3-touchdesigner-br
 
 - **In TouchDesigner:** a ray-traced 3D eye whose gaze follows where you point the stick. It blinks on a tap, a KEY2 click or by itself, and its pupil dilates with the sound.
 - **On the stick:** while recalibration is locked (hold KEY1 + KEY2 for 1 s), the stick's own screen shows a matching eye. It looks where you tilt the stick, glances when you turn it, blinks on taps and pulses its pupil with the music.
+- **Possessed (both eyes):** hold **KEY1** and the whole eyeball rolls upward, turn after turn: the pupil goes over the top, the veiny back of the eye shows, and the pupil comes back from the bottom. Release it and the eye finishes the turn and looks ahead again.
 
 It is also a template: a project that uses the bridge without changing it.
 
@@ -48,7 +49,7 @@ This builds the bridge firmware plus the eye. Board, memory and libraries come f
 
 Open `touchdesigner/eye.toe`. It loads `S3Bridge` straight from `bridge/touchdesigner/S3Bridge.tox`, so a bridge update reaches this project too.
 
-- `eye_demo` renders the eye (1280 × 720). Its **Eye** parameter page sets the gaze range (`Yawrange`, `Pitchrange`), `Mirror` and `Autoblink`.
+- `eye_demo` renders the eye (1280 × 720). Its **Eye** parameter page sets the gaze range (`Yawrange`, `Pitchrange`), `Mirror`, `Autoblink` and `Rollspeed` (turns per second of the possessed roll).
 - `window_eye` shows it in its own window: open it from its parameters (**Open**). For full screen, set its size to your monitor and turn off borders.
 - The timeline must be **playing**, or the blink and smoothing freeze.
 
@@ -56,6 +57,7 @@ Open `touchdesigner/eye.toe`. It loads `S3Bridge` straight from `bridge/touchdes
 
 - **TouchDesigner:** yaw = left/right, pitch = up/down, relative to where the stick pointed when yaw was last zeroed.
 - **Stick:** the stick is held upright, tip up. Pointing the tip down makes the eye look down; tilting the stick to its sides makes it look sideways. The neutral pose is the one the stick has 2 s after locking. To change the mapping, edit the `tx`/`ty` lines in `stick/eye_visual.cpp`.
+- **Possessed roll:** KEY1 held (the bridge's `btn/a/hold`). In TouchDesigner, `script_roll` (code in `touchdesigner/scripts/EyeDemo/script_roll_callbacks.py`) turns it into a roll that the shader applies to the whole eyeball. KEY1 hold also re-centers the yaw while the stick is unlocked, so lock it for shows.
 
 ## Update the bridge
 
@@ -81,6 +83,7 @@ Un ojo que sigue a un **M5Stack StickS3**, hecho sobre [m5sticks3-touchdesigner-
 
 - **En TouchDesigner:** un ojo 3D que mira hacia donde apuntas el stick. Parpadea con un tap, con un clic de KEY2 o solo, y la pupila se dilata con el sonido.
 - **En el stick:** mientras la recalibración está bloqueada (KEY1 + KEY2 durante 1 s), la pantalla del stick muestra un ojo parecido. Mira hacia donde inclinas el stick, mira de reojo cuando lo giras, parpadea con los taps y la pupila late con la música.
+- **Poseído (en los dos ojos):** al mantener **KEY1** el globo ocular gira hacia arriba sin parar: la pupila se va por arriba, se ve la parte de atrás del ojo llena de venas y la pupila vuelve a aparecer por abajo. Al soltar termina la vuelta y vuelve a mirar al frente.
 
 También sirve de plantilla: un proyecto que usa el bridge sin modificarlo.
 
@@ -93,7 +96,7 @@ También sirve de plantilla: un proyecto que usa el bridge sin modificarlo.
 1. Clona **con el submódulo**: `git clone --recurse-submodules https://github.com/SebastianGranadosJ/m5sticks3-eye.git` (si ya lo clonaste sin él: `git submodule update --init`).
 2. Flashea el stick desde la carpeta del repo: `pio run -t upload`. Compila el firmware del bridge junto con el ojo. El Wi-Fi se configura igual que en el bridge (red `S3-Setup`).
 3. Abre `touchdesigner/eye.toe`. Carga `S3Bridge` directamente desde el submódulo.
-   - `eye_demo` dibuja el ojo. En su página **Eye** ajustas el rango de la mirada, el espejo y el parpadeo automático.
+   - `eye_demo` dibuja el ojo. En su página **Eye** ajustas el rango de la mirada, el espejo, el parpadeo automático y la velocidad del giro poseído (`Rollspeed`).
    - `window_eye` lo muestra en una ventana aparte (botón **Open** en sus parámetros).
    - La línea de tiempo tiene que estar en **play**; si no, el parpadeo y el suavizado se congelan.
 
@@ -101,6 +104,7 @@ También sirve de plantilla: un proyecto que usa el bridge sin modificarlo.
 
 - **TouchDesigner:** yaw = izquierda/derecha, pitch = arriba/abajo.
 - **Stick:** se sostiene vertical, con la punta hacia arriba. Al apuntar la punta hacia abajo el ojo mira hacia abajo; al inclinarlo hacia los lados mira a los lados. Para cambiarlo, edita las líneas `tx`/`ty` de `stick/eye_visual.cpp`.
+- **Giro poseído:** KEY1 mantenido. Con el stick desbloqueado, mantener KEY1 también re-centra el yaw, así que para un show conviene bloquearlo.
 
 ### Actualizar el bridge
 

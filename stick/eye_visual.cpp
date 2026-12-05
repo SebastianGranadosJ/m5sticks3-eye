@@ -15,6 +15,11 @@ static constexpr float IRIS_R = 35;
 static constexpr float IRIS_TRAVEL_X = 46;  // how far the iris moves sideways
 static constexpr float IRIS_TRAVEL_Y = 18;
 
+// ---- Possessed roll (KEY1 held) ----
+static constexpr float ROLL_SPEED = 0.8f;   // turns per second
+static constexpr float ROLL_SPIN_UP = 5.0f; // how fast it reaches full speed (1/s)
+static constexpr float BALL_R = 62;         // eyeball radius: the iris hides behind the lids past ~45°
+
 // ---- Blink (ms) ----
 static constexpr uint32_t BLINK_CLOSE_MS = 70, BLINK_HOLD_MS = 30, BLINK_OPEN_MS = 110;
 
@@ -27,9 +32,24 @@ void EyeVisual::scheduleBlink(uint32_t now) {
   nextBlinkMs_ = now + 2500 + uint32_t(rand01() * 3500);
 }
 
+// While held, keep rolling turn after turn; once released, finish the current
+// turn and stop looking ahead.
+void EyeVisual::updateRoll(bool held, float dt) {
+  if (!held && roll_ <= 0) return;
+  rollSpeed_ += (ROLL_SPEED - rollSpeed_) * clampf(dt * ROLL_SPIN_UP, 0, 1);
+  roll_ += rollSpeed_ * dt;
+  if (held) {
+    roll_ -= floorf(roll_);
+  } else if (roll_ >= 1) {
+    roll_ = 0;
+    rollSpeed_ = 0;
+  }
+}
+
 void EyeVisual::begin(const VisualContext& ctx) {
   lookX_ = lookY_ = saccX_ = saccY_ = 0;
   beatKick_ = surprise_ = 0;
+  roll_ = rollSpeed_ = 0;
   pupil_ = 0.36f;
   nextSaccMs_ = ctx.nowMs + 1000;
   blinking_ = true;                 // open with a blink, like waking up
@@ -49,6 +69,18 @@ void EyeVisual::begin(const VisualContext& ctx) {
       veinY_[v][p] = int8_t(clampf(y, -127, 127));
       x -= side * (5 + rand01() * 6);
       y += (rand01() - 0.5f) * 10;
+    }
+  }
+  // The back of the eyeball: veins branching out from around the optic nerve
+  for (int v = 0; v < BACK_VEINS; v++) {
+    float a = (v + rand01() * 0.7f) * 2.0f * PI / BACK_VEINS;
+    float x = cosf(a) * 6, y = sinf(a) * 4;
+    for (int p = 0; p < BACK_PTS; p++) {
+      backX_[v][p] = int8_t(clampf(x, -127, 127));
+      backY_[v][p] = int8_t(clampf(y, -127, 127));
+      a += (rand01() - 0.5f) * 0.9f;
+      x += cosf(a) * (12 + rand01() * 10);
+      y += sinf(a) * (8 + rand01() * 7);
     }
   }
 }
@@ -102,6 +134,17 @@ void EyeVisual::draw(M5Canvas& c, const VisualContext& ctx) {
   pupil_ += (pupilTarget - pupil_) * (1.0f - expf(-dt / 0.12f));
   float pupilR = IRIS_R * clampf(pupil_ + 0.10f * beatKick_, 0.18f, 0.72f);
 
+  // Possessed roll: the eyeball turns around its horizontal axis. The front
+  // (iris) sits at angle rollA, the back at rollA + 180°; each is seen only
+  // while it faces the viewer, squashed by cos() as it turns away.
+#ifdef EYE_ROLL_TEST
+  updateRoll(true, dt);   // test build: roll as if KEY1 were held
+#else
+  updateRoll(ctx.s.btn[0].holding, dt);
+#endif
+  const float rollA = roll_ * 2.0f * PI;
+  const float rollC = cosf(rollA), rollS = sinf(rollA);
+
   // ---------------- colors ----------------
   const uint16_t SCLERA = rgb(238, 231, 223), SCLERA_MID = rgb(222, 212, 204), SCLERA_DARK = rgb(196, 182, 176);
   const uint16_t SCLERA_EDGE = rgb(214, 170, 166);
@@ -126,35 +169,56 @@ void EyeVisual::draw(M5Canvas& c, const VisualContext& ctx) {
       c.drawLine(int(cx) + veinX_[v][p] + vx, int(cy) + veinY_[v][p] + vy,
                  int(cx) + veinX_[v][p + 1] + vx, int(cy) + veinY_[v][p + 1] + vy, VEIN);
 
+  // ---------------- back of the eyeball (only while rolling) ----------------
+  if (rollC < 0) {
+    const float back = -rollC;                        // 0 = edge-on .. 1 = facing us
+    const float bx = cx + lookX_ * IRIS_TRAVEL_X * 0.5f, by = cy + BALL_R * rollS;
+    c.fillEllipse(int(bx), int(by), int(70 * back) + 1, int(44 * back) + 1, rgb(226, 186, 180));
+    c.fillEllipse(int(bx), int(by), int(34 * back) + 1, int(22 * back) + 1, rgb(214, 150, 146));
+    const uint16_t BACK_VEIN = rgb(170, 20, 28), BACK_VEIN_DARK = rgb(120, 8, 16);
+    for (int v = 0; v < BACK_VEINS; v++)
+      for (int p = 0; p + 1 < BACK_PTS; p++) {
+        int x0 = int(bx + backX_[v][p]), y0 = int(by + backY_[v][p] * back);
+        int x1 = int(bx + backX_[v][p + 1]), y1 = int(by + backY_[v][p + 1] * back);
+        uint16_t col = p < 2 ? BACK_VEIN_DARK : BACK_VEIN;
+        c.drawLine(x0, y0, x1, y1, col);
+        if (p < 2) c.drawLine(x0, y0 + 1, x1, y1 + 1, col);   // thicker near the root
+      }
+  }
+
   // ---------------- iris ----------------
-  float ix = cx + lookX_ * IRIS_TRAVEL_X, iy = cy + lookY_ * IRIS_TRAVEL_Y;
-  float sx = 1.0f - 0.22f * fabsf(lookX_), sy = 1.0f - 0.18f * fabsf(lookY_);   // foreshortening
-  auto ell = [&](float r, uint16_t col) {
-    c.fillEllipse(int(ix), int(iy), int(r * sx + 0.5f), int(r * sy + 0.5f), col);
-  };
-  ell(IRIS_R, IRIS_DEEP);
-  ell(IRIS_R * 0.88f, IRIS_TEAL);
-  ell(pupilR + 9, IRIS_GOLD);
-  for (int i = 0; i < FIBERS; i++) {
-    float a = fiberAng_[i], ca = cosf(a), sa = sinf(a);
-    float r0 = pupilR + 1, r1 = IRIS_R * (0.72f + 0.24f * fiberLen_[i]);
-    uint16_t col = (i % 3 == 0) ? FIB_DARK : FIB_LIGHT;
-    c.drawLine(int(ix + ca * r0 * sx), int(iy + sa * r0 * sy),
-               int(ix + ca * r1 * sx), int(iy + sa * r1 * sy), col);
-    if (i % 2 == 0) {                               // warm streaks near the pupil
-      float r2 = pupilR + 6 + 4 * fiberLen_[i];
+  if (rollC > 0.02f) {                                // the front faces us
+    float ix = cx + lookX_ * IRIS_TRAVEL_X, iy = cy + lookY_ * IRIS_TRAVEL_Y - BALL_R * rollS;
+    float sx = 1.0f - 0.22f * fabsf(lookX_), sy = (1.0f - 0.18f * fabsf(lookY_)) * rollC;   // foreshortening
+    auto ell = [&](float r, uint16_t col) {
+      c.fillEllipse(int(ix), int(iy), int(r * sx + 0.5f), int(r * sy + 0.5f), col);
+    };
+    ell(IRIS_R, IRIS_DEEP);
+    ell(IRIS_R * 0.88f, IRIS_TEAL);
+    ell(pupilR + 9, IRIS_GOLD);
+    for (int i = 0; i < FIBERS; i++) {
+      float a = fiberAng_[i], ca = cosf(a), sa = sinf(a);
+      float r0 = pupilR + 1, r1 = IRIS_R * (0.72f + 0.24f * fiberLen_[i]);
+      uint16_t col = (i % 3 == 0) ? FIB_DARK : FIB_LIGHT;
       c.drawLine(int(ix + ca * r0 * sx), int(iy + sa * r0 * sy),
-                 int(ix + ca * r2 * sx), int(iy + sa * r2 * sy), FIB_WARM);
+                 int(ix + ca * r1 * sx), int(iy + sa * r1 * sy), col);
+      if (i % 2 == 0) {                               // warm streaks near the pupil
+        float r2 = pupilR + 6 + 4 * fiberLen_[i];
+        c.drawLine(int(ix + ca * r0 * sx), int(iy + sa * r0 * sy),
+                   int(ix + ca * r2 * sx), int(iy + sa * r2 * sy), FIB_WARM);
+      }
+    }
+    c.drawEllipse(int(ix), int(iy), int((pupilR + 7) * sx), int((pupilR + 7) * sy), COLLAR);
+    c.drawEllipse(int(ix), int(iy), int(IRIS_R * sx), int(IRIS_R * sy), LIMBUS);
+    c.drawEllipse(int(ix), int(iy), int((IRIS_R - 1) * sx), int((IRIS_R - 1) * sy), LIMBUS);
+
+    // ---------------- pupil and highlights ----------------
+    ell(pupilR, TFT_BLACK);
+    if (rollC > 0.5f) {
+      c.fillCircle(int(ix - IRIS_R * 0.38f), int(iy - IRIS_R * 0.42f * sy), 5, TFT_WHITE);
+      c.fillCircle(int(ix + IRIS_R * 0.30f), int(iy + IRIS_R * 0.34f * sy), 2, rgb(220, 235, 240));
     }
   }
-  c.drawEllipse(int(ix), int(iy), int((pupilR + 7) * sx), int((pupilR + 7) * sy), COLLAR);
-  c.drawEllipse(int(ix), int(iy), int(IRIS_R * sx), int(IRIS_R * sy), LIMBUS);
-  c.drawEllipse(int(ix), int(iy), int((IRIS_R - 1) * sx), int((IRIS_R - 1) * sy), LIMBUS);
-
-  // ---------------- pupil and highlights ----------------
-  ell(pupilR, TFT_BLACK);
-  c.fillCircle(int(ix - IRIS_R * 0.38f), int(iy - IRIS_R * 0.42f), 5, TFT_WHITE);
-  c.fillCircle(int(ix + IRIS_R * 0.30f), int(iy + IRIS_R * 0.34f), 2, rgb(220, 235, 240));
 
   // ---------------- eyelids (cover everything outside the opening) ----------------
   float up = EYE_UP * (1.0f + 0.25f * surprise_) * (1.0f - 0.15f * clampf(lookY_, 0, 1)) + 4 * clampf(-lookY_, 0, 1);
